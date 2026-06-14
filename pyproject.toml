@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "etcd-config-sync"
+version = "1.0.0"
+description = "Сервис синхронизации конфигурационных файлов из кластера etcd"
+requires-python = ">=3.9"
+dependencies = ["httpx>=0.24", "PyYAML>=6.0"]
+
+[project.scripts]
+etcd-config-sync = "etcd_config_sync.__main__:main"
+
+[tool.setuptools]
+packages = ["etcd_config_sync"]
+
+[tool.pytest.ini_options]
+markers = [
+    "integration: тесты против реального/тест дабла",
+    "benchmark: замер скорости и ресурсов полной синхронизации",
+]

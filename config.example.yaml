@@ -1,0 +1,40 @@
+# пример конфигурации сервиса etcd-config-sync
+# скопируйте файл, поправьте под себя и запускайте:
+#   python -m etcd_config_sync --config config.yaml
+
+etcd:
+  # список нод кластера, сервис перебирает их при сбоях, за счет этого
+  # переживает падение отдельной ноды (требование первое)
+  endpoints:
+    - http://10.0.0.1:2379
+    - http://10.0.0.2:2379
+    - http://10.0.0.3:2379
+  timeout_seconds: 5
+  # аутентификация (если включена в кластере), необязательно:
+  # username: syncer
+  # password: secret
+  # TLS (необязательно):
+  # ca_cert: /etc/etcd/ca.crt
+  # cert: /etc/etcd/client.crt
+  # key: /etc/etcd/client.key
+
+# правила синхронизации: префикс в etcd -> директория на сервере
+# ключ /app/nginx/ssl/server.crt попадет в /etc/nginx/ssl/server.crt
+mappings:
+  - prefix: /app/nginx/ssl/*
+    target_dir: /etc/nginx/ssl/
+    file_mode: "0600"        # приватные ключи, только для владельца
+  - prefix: /app/nginx/conf/*
+    target_dir: /etc/nginx/conf.d/
+
+# команда, выполняемая при изменении файлов
+reload:
+  command: "nginx -s reload"
+  debounce_seconds: 2        # сколько ждать тишины, чтобы не дергать команду на каждый файл
+
+# где хранить состояние синхронизации между перезапусками
+state:
+  path: /var/lib/etcd-config-sync/state.json
+
+log:
+  level: INFO
