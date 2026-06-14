@@ -1,4 +1,4 @@
-"""общие фикстуры для тестов (этап 1)"""
+"""общие фикстуры для тестов"""
 
 from __future__ import annotations
 
@@ -13,6 +13,27 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 from etcd_config_sync.config import (  # noqa: E402
     Config, EtcdConfig, LogConfig, Mapping, ReloadConfig, StateConfig,
 )
+from tests.fake_etcd import FakeEtcd  # noqa: E402
+
+
+@pytest.fixture()
+def etcd_endpoints():
+    """список endpoints etcd.
+
+    если задана переменная окружения ETCD_ENDPOINTS (например, при прогоне против
+    реального кластера из docker-compose), используем ее. Иначе поднимаем
+    встроенный тест дабл
+    """
+    real = os.environ.get("ETCD_ENDPOINTS")
+    if real:
+        yield [e.strip() for e in real.split(",") if e.strip()], None
+        return
+
+    fake = FakeEtcd().start()
+    try:
+        yield [fake.endpoint], fake
+    finally:
+        fake.stop()
 
 
 @pytest.fixture()

@@ -1,4 +1,4 @@
-"""точка входа сервиса (этап 1: загрузка и проверка конфигурации)"""
+"""точка входа сервиса (этап 2: + чтение префикса из etcd)"""
 
 from __future__ import annotations
 
@@ -15,7 +15,9 @@ def _parse_args(argv):
         description="Синхронизация конфигурационных файлов из кластера etcd.",
     )
     parser.add_argument("--config", "-c", required=True, help="путь к YAML-конфигу")
-    parser.add_argument("--print-config", action="store_true", help="проверить и распечатать конфиг")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--print-config", action="store_true", help="проверить и распечатать конфиг")
+    group.add_argument("--dump-prefix", metavar="PREFIX", help="распечатать ключи под префиксом (отладка)")
     return parser.parse_args(argv)
 
 
@@ -27,6 +29,9 @@ def main(argv=None) -> int:
         print(f"Ошибка конфигурации: {exc}", file=sys.stderr)
         return 2
     setup_logging(cfg.log.level)
+
+    if args.dump_prefix:
+        return _dump_prefix(cfg, args.dump_prefix)
     _print_config(cfg)
     return 0
 
@@ -39,6 +44,17 @@ def _print_config(cfg) -> None:
     print("reload команда:", cfg.reload.command or "(нет)")
     print("файл состояния:", cfg.state.path)
     print("уровень логирования:", cfg.log.level)
+
+
+def _dump_prefix(cfg, prefix: str) -> int:
+    from .etcd_client import EtcdClient
+
+    with EtcdClient(cfg.etcd) as client:
+        kvs, rev = client.get_prefix(prefix.encode("utf-8"))
+    print(f"revision={rev}, найдено ключей: {len(kvs)}")
+    for kv in kvs:
+        print(f"  {kv.key.decode('utf-8', 'replace')}  ({len(kv.value)} байт, mod_rev={kv.mod_revision})")
+    return 0
 
 
 if __name__ == "__main__":
