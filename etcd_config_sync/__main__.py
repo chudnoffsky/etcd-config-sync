@@ -1,4 +1,4 @@
-"""точка входа сервиса (этап 2: + чтение префикса из etcd)"""
+"""точка входа сервиса (этап 5: + полная синхронизация --once)"""
 
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ def _parse_args(argv):
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--print-config", action="store_true", help="проверить и распечатать конфиг")
     group.add_argument("--dump-prefix", metavar="PREFIX", help="распечатать ключи под префиксом (отладка)")
+    group.add_argument("--once", action="store_true", help="одна полная синхронизация и выход")
     return parser.parse_args(argv)
 
 
@@ -30,9 +31,15 @@ def main(argv=None) -> int:
         return 2
     setup_logging(cfg.log.level)
 
+    if args.print_config:
+        _print_config(cfg)
+        return 0
     if args.dump_prefix:
         return _dump_prefix(cfg, args.dump_prefix)
-    _print_config(cfg)
+
+    # на этом этапе и --once, и запуск без флагов делают одну полную синхронизацию
+    from .service import run_once
+    run_once(cfg)
     return 0
 
 
