@@ -1,0 +1,32 @@
+[Unit]
+Description=Сервис синхронизации конфигов из etcd (etcd-config-sync)
+Documentation=https://example.com/etcd-config-sync
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=etcd-sync
+Group=etcd-sync
+ExecStart=/usr/bin/etcd-config-sync --config /etc/etcd-config-sync/config.yaml
+
+# перезапуск при сбоях
+Restart=always
+RestartSec=5
+
+# каталог для файла состояния (создается systemd автоматически)
+StateDirectory=etcd-config-sync
+
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+# сервису нужно писать в целевые директории конфигов, перечислите их здесь:
+ReadWritePaths=/etc/nginx /var/lib/etcd-config-sync
+
+[Install]
+WantedBy=multi-user.target
