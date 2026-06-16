@@ -1,20 +1,39 @@
-"""сборка компонентов (этап 6: полная синхронизация + reload команда)"""
+"""сборка всех компонентов в единый сервис.
+
+сценарий работы:
+
+1. на старте делаем полную сверку (Syncer.reconcile), приводим диск в
+   соответствие с etcd. Это закрывает и первый запуск, и досинк после простоя.
+2. если что-то изменилось, просим reloader выполнить команду перезагрузки.
+3. запускаем watch-цикл и работаем, пока не придет сигнал остановки.
+
+есть два режима:
+
+* run_once, однократная полная синхронизация и выход (удобно для cron и
+  для отладки).
+* run_service, постоянный сервис со слежением за изменениями
+"""
 
 from __future__ import annotations
 
 import logging
+import signal
 
 from .config import Config
 from .etcd_client import EtcdClient
 from .reloader import Reloader
 from .state import StateStore
 from .syncer import Syncer
+from .watcher import WatchManager
 
 log = logging.getLogger(__name__)
 
 
 def run_once(cfg: Config) -> bool:
-    """полная синхронизация + reload при изменениях. Возвращает True, если менялось"""
+    """делает одну полную синхронизацию и выполняет reload при изменениях.
+
+    возвращает True, если файлы менялись
+    """
     store = StateStore(cfg.state.path)
     with EtcdClient(cfg.etcd) as client:
         syncer = Syncer(cfg, client, store)
@@ -23,5 +42,38 @@ def run_once(cfg: Config) -> bool:
     if changed and cfg.reload.command:
         reloader = Reloader(cfg.reload.command, cfg.reload.debounce_seconds)
         # в разовом режиме debounce не нужен, выполняем сразу и синхронно
-        reloader._execute()  # noqa: SLF001
+        reloader._execute()  # noqa: SLF001 (намеренно зовем напрямую в one-shot режиме)
     return changed
+
+
+def run_service(cfg: Config) -> None:
+    """запускает постоянный сервис: стартовый ресинк + бесконечный watch"""
+    store = StateStore(cfg.state.path)
+    reloader = Reloader(cfg.reload.command, cfg.reload.debounce_seconds)
+    reloader.start()
+
+    with EtcdClient(cfg.etcd) as client:
+        syncer = Syncer(cfg, client, store)
+
+        # шаг 1: стартовая полная сверка
+        changed = syncer.reconcile()
+        if changed:
+            reloader.request_reload()
+
+        # шаг 2: бесконечное слежение
+        prefixes = [m.prefix for m in cfg.mappings]
+        manager = WatchManager(syncer, client, reloader, prefixes)
+
+        # корректно останавливаемся по SIGINT/SIGTERM (systemd шлет SIGTERM)
+        def _handle_stop(signum, _frame):
+            log.info("получен сигнал %s - останавливаюсь", signum)
+            manager.stop()
+
+        signal.signal(signal.SIGINT, _handle_stop)
+        signal.signal(signal.SIGTERM, _handle_stop)
+
+        try:
+            manager.run()
+        finally:
+            reloader.stop()
+            log.info("сервис остановлен")

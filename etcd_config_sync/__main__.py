@@ -1,4 +1,17 @@
-"""точка входа сервиса (этап 5: + полная синхронизация --once)"""
+"""точка входа сервиса.
+
+запуск:
+
+    python -m etcd_config_sync --config /etc/etcd-config-sync/config.yaml
+
+флаги:
+
+* --config PATH   , путь к YAML-конфигу (обязателен).
+* --print-config  , загрузить и распечатать конфиг, проверив его корректность.
+* --dump-prefix P , прочитать все ключи под префиксом P из etcd (отладка).
+* --once          , выполнить одну полную синхронизацию и выйти.
+* (без флагов)        , запустить постоянный сервис со слежением
+"""
 
 from __future__ import annotations
 
@@ -24,22 +37,30 @@ def _parse_args(argv):
 
 def main(argv=None) -> int:
     args = _parse_args(argv if argv is not None else sys.argv[1:])
+
     try:
         cfg = load_config(args.config)
     except ConfigError as exc:
         print(f"Ошибка конфигурации: {exc}", file=sys.stderr)
         return 2
+
     setup_logging(cfg.log.level)
 
     if args.print_config:
         _print_config(cfg)
         return 0
+
     if args.dump_prefix:
         return _dump_prefix(cfg, args.dump_prefix)
 
-    # на этом этапе и --once, и запуск без флагов делают одну полную синхронизацию
-    from .service import run_once
-    run_once(cfg)
+    # импортируем сервисный слой лениво: для --print-config не нужен httpx/etcd
+    from .service import run_once, run_service
+
+    if args.once:
+        run_once(cfg)
+        return 0
+
+    run_service(cfg)
     return 0
 
 
