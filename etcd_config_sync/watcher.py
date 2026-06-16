@@ -86,6 +86,9 @@ class WatchManager:
                 self._resync()
                 continue
             except (EtcdError, OSError) as exc:
+                # если уже остановлены, обрыв соединения ожидаем, выходим без шума
+                if self._stop.is_set():
+                    break
                 log.warning("ошибка watch для %s: %s - переподключаюсь через %.0fс", prefix, exc, backoff)
 
             if self._stop.is_set():

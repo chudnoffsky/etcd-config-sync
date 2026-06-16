@@ -271,44 +271,50 @@ class EtcdClient:
         }
         # read=None, не обрывать долгое ожидание событий по таймауту
         timeout = httpx.Timeout(self._cfg.timeout_seconds, read=None)
-        with self._client.stream(
-            "POST",
-            f"{endpoint}/v3/watch",
-            json=body,
-            headers=self._auth_headers(),
-            timeout=timeout,
-        ) as resp:
-            resp.raise_for_status()
-            for line in resp.iter_lines():
-                if not line:
-                    continue
-                msg = json.loads(line)
-                result = msg.get("result", msg)
+        try:
+            with self._client.stream(
+                "POST",
+                f"{endpoint}/v3/watch",
+                json=body,
+                headers=self._auth_headers(),
+                timeout=timeout,
+            ) as resp:
+                resp.raise_for_status()
+                for line in resp.iter_lines():
+                    if not line:
+                        continue
+                    msg = json.loads(line)
+                    result = msg.get("result", msg)
 
-                if result.get("canceled"):
-                    compact = int(result.get("compact_revision", 0))
-                    if compact:
-                        raise WatchCompacted(compact)
-                    raise EtcdError(f"watch отменен сервером: {result.get('cancel_reason')}")
+                    if result.get("canceled"):
+                        compact = int(result.get("compact_revision", 0))
+                        if compact:
+                            raise WatchCompacted(compact)
+                        raise EtcdError(f"watch отменен сервером: {result.get('cancel_reason')}")
 
-                events_raw = result.get("events") or []
-                events: List[WatchEvent] = []
-                for ev in events_raw:
-                    kv = ev.get("kv", {})
-                    events.append(
-                        WatchEvent(
-                            # в JSON-gateway type PUT приходит как отсутствие поля
-                            type=ev.get("type", "PUT"),
-                            key=_b64d(kv.get("key")),
-                            value=_b64d(kv.get("value")),
-                            mod_revision=int(kv.get("mod_revision", 0)),
+                    events_raw = result.get("events") or []
+                    events: List[WatchEvent] = []
+                    for ev in events_raw:
+                        kv = ev.get("kv", {})
+                        events.append(
+                            WatchEvent(
+                                # в JSON-gateway type PUT приходит как отсутствие поля
+                                type=ev.get("type", "PUT"),
+                                key=_b64d(kv.get("key")),
+                                value=_b64d(kv.get("value")),
+                                mod_revision=int(kv.get("mod_revision", 0)),
+                            )
                         )
-                    )
-                # отдаем наверх даже пустые сообщения с header.revision,
-                # они позволяют продвигать сохраненный revision (см. watcher)
-                if events or result.get("header"):
-                    header_rev = int(result.get("header", {}).get("revision", 0))
-                    yield _Batch(events, header_rev)
+                    # отдаем наверх даже пустые сообщения с header.revision,
+                    # они позволяют продвигать сохраненный revision (см. watcher)
+                    if events or result.get("header"):
+                        header_rev = int(result.get("header", {}).get("revision", 0))
+                        yield _Batch(events, header_rev)
+        except httpx.HTTPError as exc:
+            # любой сетевой обрыв стрима (в т.ч. закрытие соединения при остановке
+            # сервиса) переводим в доменное исключение, так слой watcher не зависит
+            # от httpx и обрабатывает обрыв своим обычным реконнектом
+            raise EtcdUnavailable(f"watch-соединение прервано: {exc}") from exc
 
 
 @dataclass
