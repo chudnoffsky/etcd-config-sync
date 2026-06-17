@@ -54,13 +54,18 @@ def main(argv=None) -> int:
         return _dump_prefix(cfg, args.dump_prefix)
 
     # импортируем сервисный слой лениво: для --print-config не нужен httpx/etcd
+    from .lock import AlreadyRunning
     from .service import run_once, run_service
 
     if args.once:
         run_once(cfg)
         return 0
 
-    run_service(cfg)
+    try:
+        run_service(cfg)
+    except AlreadyRunning as exc:
+        print(f"Не запускаюсь: {exc}", file=sys.stderr)
+        return 3
     return 0
 
 

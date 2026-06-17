@@ -21,6 +21,7 @@ import signal
 
 from .config import Config
 from .etcd_client import EtcdClient
+from .lock import InstanceLock
 from .reloader import Reloader
 from .state import StateStore
 from .syncer import Syncer
@@ -54,6 +55,17 @@ def run_once(cfg: Config) -> bool:
 
 def run_service(cfg: Config) -> None:
     """запускает постоянный сервис: стартовый ресинк + бесконечный watch"""
+    # не даем запуститься второму экземпляру на те же директории
+    lock = InstanceLock(cfg.state.resolved_lock_path())
+    lock.acquire()
+    try:
+        _run_service_locked(cfg)
+    finally:
+        lock.release()
+
+
+def _run_service_locked(cfg: Config) -> None:
+    """тело сервиса; вызывается уже под блокировкой экземпляра"""
     store = StateStore(cfg.state.path)
     reloader = Reloader(
         cfg.reload.command,

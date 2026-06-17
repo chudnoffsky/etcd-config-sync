@@ -54,6 +54,11 @@ class ReloadConfig:
 class StateConfig:
     """где хранить состояние синхронизации между перезапусками сервиса"""
     path: str = "/var/lib/etcd-config-sync/state.json"
+    lock_path: Optional[str] = None  # файл блокировки экземпляра; по умолчанию рядом с state (path + ".lock")
+
+    def resolved_lock_path(self) -> str:
+        """возвращает путь lock-файла (по умолчанию, рядом с файлом состояния)"""
+        return self.lock_path or (self.path + ".lock")
 
 
 @dataclass
@@ -178,7 +183,10 @@ def _build_config(raw: dict) -> Config:
     state_raw = raw.get("state") or {}
     if not isinstance(state_raw, dict):
         raise ConfigError("секция 'state' должна быть объектом")
-    state = StateConfig(path=str(state_raw.get("path", StateConfig.path)))
+    state = StateConfig(
+        path=str(state_raw.get("path", StateConfig.path)),
+        lock_path=state_raw.get("lock_path"),
+    )
 
     log_raw = raw.get("log") or {}
     if not isinstance(log_raw, dict):
