@@ -103,3 +103,18 @@ def test_reconcile_no_reload_when_file_already_absent(etcd_endpoints, make_confi
         assert syncer.reconcile() is False
         reloaded = StateStore(cfg.state.path).load()
         assert not any("a.conf" in p for p in reloaded.files)
+
+
+def test_reconcile_resets_revision_to_cluster_snapshot(etcd_endpoints, make_config, tmp_path):
+    """A4: reconcile приводит revision к текущему снимку кластера (опора инварианта).
+
+    именно это делает безопасным хранение единого revision на все префиксы:
+    после полной сверки watch стартует с корректной, не протухшей позиции
+    """
+    endpoints, fake = etcd_endpoints
+    cfg = make_config(endpoints, _mappings(tmp_path))
+    with EtcdClient(cfg.etcd) as client:
+        _put(client, fake, "/app/nginx/conf/a.conf", b"A")
+        syncer = Syncer(cfg, client, StateStore(cfg.state.path))
+        syncer.reconcile()
+        assert syncer.state.revision == client.get_status_revision()
