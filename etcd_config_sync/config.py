@@ -45,6 +45,9 @@ class ReloadConfig:
     """команда, выполняемая при изменении конфигурационных файлов"""
     command: Optional[str] = None    # например, "nginx -s reload", если None, ничего не запускаем
     debounce_seconds: float = 2.0    # сколько секунд ждать после последнего изменения перед запуском команды
+    validate_command: Optional[str] = None  # проверка конфига ПЕРЕД reload (например, "nginx -t"), если падает, reload пропускаем
+    retries: int = 2                 # сколько раз дополнительно повторить reload при ненулевом коде
+    retry_backoff_seconds: float = 2.0  # базовая пауза между повторами reload
 
 
 @dataclass
@@ -167,6 +170,9 @@ def _build_config(raw: dict) -> Config:
     reload = ReloadConfig(
         command=reload_raw.get("command"),
         debounce_seconds=float(reload_raw.get("debounce_seconds", 2.0)),
+        validate_command=reload_raw.get("validate_command"),
+        retries=int(reload_raw.get("retries", 2)),
+        retry_backoff_seconds=float(reload_raw.get("retry_backoff_seconds", 2.0)),
     )
 
     state_raw = raw.get("state") or {}

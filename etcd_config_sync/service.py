@@ -40,7 +40,13 @@ def run_once(cfg: Config) -> bool:
         changed = syncer.reconcile()
 
     if changed and cfg.reload.command:
-        reloader = Reloader(cfg.reload.command, cfg.reload.debounce_seconds)
+        reloader = Reloader(
+        cfg.reload.command,
+        cfg.reload.debounce_seconds,
+        validate_command=cfg.reload.validate_command,
+        retries=cfg.reload.retries,
+        retry_backoff_seconds=cfg.reload.retry_backoff_seconds,
+    )
         # в разовом режиме debounce не нужен, выполняем сразу и синхронно
         reloader._execute()  # noqa: SLF001 (намеренно зовем напрямую в one-shot режиме)
     return changed
@@ -49,7 +55,13 @@ def run_once(cfg: Config) -> bool:
 def run_service(cfg: Config) -> None:
     """запускает постоянный сервис: стартовый ресинк + бесконечный watch"""
     store = StateStore(cfg.state.path)
-    reloader = Reloader(cfg.reload.command, cfg.reload.debounce_seconds)
+    reloader = Reloader(
+        cfg.reload.command,
+        cfg.reload.debounce_seconds,
+        validate_command=cfg.reload.validate_command,
+        retries=cfg.reload.retries,
+        retry_backoff_seconds=cfg.reload.retry_backoff_seconds,
+    )
     reloader.start()
 
     with EtcdClient(cfg.etcd) as client:

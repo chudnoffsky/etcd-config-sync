@@ -18,9 +18,14 @@ log = logging.getLogger(__name__)
 
 class Reloader:
     """фоновый исполнитель reload-команды с debounce"""
-    def __init__(self, command: Optional[str], debounce_seconds: float = 2.0) -> None:
+    def __init__(self, command: Optional[str], debounce_seconds: float = 2.0,
+                 validate_command: Optional[str] = None, retries: int = 0,
+                 retry_backoff_seconds: float = 2.0) -> None:
         self._command = command
         self._debounce = debounce_seconds
+        self._validate_command = validate_command
+        self._retries = max(0, retries)
+        self._retry_backoff = retry_backoff_seconds
 
         self._cond = threading.Condition()
         self._pending = False          # есть невыполненный запрос на reload
@@ -74,27 +79,67 @@ class Reloader:
             self._execute()
 
     def _execute(self) -> None:
-        """синхронно выполняет команду и логирует результат. Не роняет сервис при ошибке"""
+        """проверяет конфиг (если задано) и выполняет reload-команду с ретраями.
+
+        логика:
+
+        * если задан validate_command (например nginx -t) и он завершился
+          неуспешно, reload НЕ выполняем (чтобы не уронить живой сервис битым
+          конфигом), а лишь логируем ошибку. Запрос остается висеть, чтобы повтор
+          произошел на следующем цикле изменений;
+        * саму reload-команду при ненулевом коде повторяем до retries раз с
+          нарастающей паузой.
+
+        никогда не роняет сервис: все ошибки только логируются
+        """
         assert self._command is not None
-        log.info("выполняю reload-команду: %s", self._command)
+
+        # 1. предварительная проверка конфигурации
+        if self._validate_command:
+            code, err = self._run(self._validate_command)
+            if code != 0:
+                log.error(
+                    "проверка конфигурации не пройдена (%s, код %s): %s - reload пропущен",
+                    self._validate_command, code, err,
+                )
+                # оставляем грязный флаг: при следующем изменении проверим снова
+                with self._cond:
+                    self._pending = True
+                    self._deadline = time.monotonic() + max(self._debounce, 5.0)
+                return
+
+        # 2. выполнение reload с ограниченным числом повторов
+        attempts = self._retries + 1
+        for attempt in range(1, attempts + 1):
+            log.info("выполняю reload-команду (попытка %d/%d): %s", attempt, attempts, self._command)
+            code, err = self._run(self._command)
+            if code == 0:
+                log.info("reload команда успешно выполнена")
+                return
+            log.error("reload команда завершилась с кодом %s: %s", code, err)
+            if attempt < attempts and not self._stop:
+                # нарастающая пауза; прерываемся, если сервис останавливают
+                with self._cond:
+                    self._cond.wait(timeout=self._retry_backoff * attempt)
+        log.error("reload команда не удалась после %d попыток", attempts)
+
+    def _run(self, command: str) -> tuple:
+        """запускает команду без shell. Возвращает (код возврата, текст ошибки).
+
+        код возврата None означает, что команду не удалось даже запустить
+        (не найдена, таймаут и т.п.)
+        """
         try:
             result = subprocess.run(
-                shlex.split(self._command),
+                shlex.split(command),
                 capture_output=True,
                 text=True,
                 timeout=60,
             )
-            if result.returncode == 0:
-                log.info("reload команда успешно выполнена")
-            else:
-                log.error(
-                    "reload команда завершилась с кодом %d: %s",
-                    result.returncode,
-                    (result.stderr or result.stdout).strip(),
-                )
+            return result.returncode, (result.stderr or result.stdout).strip()
         except FileNotFoundError:
-            log.error("reload команда не найдена: %s", self._command)
+            return None, f"команда не найдена: {command}"
         except subprocess.TimeoutExpired:
-            log.error("reload команда превысила таймаут")
-        except Exception as exc:  # на всякий случай, сервис не должен падать из-за релоада
-            log.error("ошибка при выполнении reload-команды: %s", exc)
+            return None, "превышен таймаут выполнения"
+        except Exception as exc:  # сервис не должен падать из-за релоада
+            return None, str(exc)
