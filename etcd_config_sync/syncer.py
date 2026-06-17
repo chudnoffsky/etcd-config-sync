@@ -22,6 +22,7 @@ from typing import List
 from . import fileio, mapping
 from .config import Config
 from .etcd_client import EtcdClient, WatchEvent
+from .metrics import Metrics
 from .state import FileRecord, StateStore, SyncState
 
 log = logging.getLogger(__name__)
@@ -29,10 +30,12 @@ log = logging.getLogger(__name__)
 
 class Syncer:
     """связывает etcd, файловую систему и состояние синхронизации"""
-    def __init__(self, cfg: Config, client: EtcdClient, store: StateStore) -> None:
+    def __init__(self, cfg: Config, client: EtcdClient, store: StateStore,
+                 metrics: "Metrics | None" = None) -> None:
         self._cfg = cfg
         self._client = client
         self._store = store
+        self._metrics = metrics or Metrics()
         self.state: SyncState = store.load()
 
 
@@ -72,6 +75,7 @@ class Syncer:
                 if fileio.remove_file(path):
                     log.info("удален файл (ключ исчез из etcd): %s", path)
                     changed = True
+                    self._metrics.incr("files_deleted")
 
         # 3. записываем новые/измененные файлы
         for path, (content, key, mod_rev) in desired.items():
@@ -82,11 +86,14 @@ class Syncer:
                 fileio.atomic_write(path, content, file_mode)
                 log.info("синхронизирован файл: %s", path)
                 changed = True
+                self._metrics.incr("files_written")
             new_files[path] = FileRecord(key=key, sha256=digest, mod_revision=mod_rev)
 
         # 4. фиксируем состояние
         self.state = SyncState(revision=snapshot_rev, files=new_files)
         self._store.save(self.state)
+        self._metrics.incr("reconciles")
+        self._metrics.mark_sync_ok(snapshot_rev)
 
         if changed:
             log.info("полная синхронизация завершена, есть изменения (revision=%d)", snapshot_rev)
@@ -103,9 +110,13 @@ class Syncer:
             if ev.type == "DELETE":
                 if self._apply_delete(key):
                     changed = True
+                    self._metrics.incr("files_deleted")
             else:  # PUT
                 if self._apply_put(key, ev.value, ev.mod_revision):
                     changed = True
+                    self._metrics.incr("files_written")
+        if events:
+            self._metrics.incr("watch_events", len(events))
 
         # продвигаем revision даже если событий не было (heartbeat от etcd) -
         # это удешевляет возможный последующий ресинк
@@ -117,6 +128,7 @@ class Syncer:
         # продвинулся revision), иначе пустые heartbeat'ы дергали бы fsync впустую
         if changed or revision_advanced:
             self._store.save(self.state)
+            self._metrics.mark_sync_ok(self.state.revision)
         return changed
 
     def _apply_put(self, key: str, content: bytes, mod_rev: int) -> bool:

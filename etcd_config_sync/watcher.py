@@ -18,6 +18,7 @@ import time
 from typing import List
 
 from .etcd_client import EtcdClient, EtcdError, WatchCompacted
+from .metrics import Metrics
 from .reloader import Reloader
 from .syncer import Syncer
 
@@ -27,12 +28,14 @@ log = logging.getLogger(__name__)
 class WatchManager:
     """управляет watch потоками по всем префиксам и их перезапуском"""
     def __init__(self, syncer: Syncer, client: EtcdClient, reloader: Reloader,
-                 prefixes: List[str], max_backoff: float = 30.0) -> None:
+                 prefixes: List[str], max_backoff: float = 30.0,
+                 metrics: "Metrics | None" = None) -> None:
         self._syncer = syncer
         self._client = client
         self._reloader = reloader
         self._prefixes = prefixes
         self._max_backoff = max_backoff
+        self._metrics = metrics or Metrics()
 
         self._stop = threading.Event()
         # один общий лок на применение событий и сохранение состояния -
@@ -91,18 +94,22 @@ class WatchManager:
                         changed = self._syncer.apply_batch(batch.events, batch.header_revision)
                     if changed:
                         self._reloader.request_reload()
+                        self._metrics.incr("reload_requests")
                 # генератор завершился штатно (сервер закрыл стрим), переподключаемся
                 log.warning("watch поток префикса %s закрыт сервером, переподключаюсь", prefix)
+                self._metrics.incr("watch_reconnects")
 
             except WatchCompacted as exc:
                 # история подчищена, нужен полный ресинк, watch с старого revision невозможен
                 log.warning("compaction (compact_revision=%d) - делаю полный ресинк", exc.compact_revision)
+                self._metrics.incr("watch_reconnects")
                 self._resync()
                 continue
             except (EtcdError, OSError) as exc:
                 # если уже остановлены, обрыв соединения ожидаем, выходим без шума
                 if self._stop.is_set():
                     break
+                self._metrics.incr("watch_errors")
                 log.warning("ошибка watch для %s: %s - переподключаюсь через %.0fс", prefix, exc, backoff)
 
             if self._stop.is_set():

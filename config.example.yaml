@@ -38,6 +38,15 @@ reload:
 # где хранить состояние синхронизации между перезапусками
 state:
   path: /var/lib/etcd-config-sync/state.json
+  # lock_path: /var/lib/etcd-config-sync/service.lock   # необязательно; по умолчанию рядом с state (path + ".lock")
 
 log:
   level: INFO
+
+# необязательно: экспорт статуса и метрик сервиса
+# status:
+#   http_host: 127.0.0.1
+#   http_port: 9777          # поднять HTTP-эндпоинты /healthz и /metrics
+#   file_path: /var/lib/etcd-config-sync/status.json   # периодически писать статус в файл
+#   interval_seconds: 15
+

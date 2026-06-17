@@ -68,6 +68,15 @@ class LogConfig:
 
 
 @dataclass
+class StatusConfig:
+    """необязательный экспорт статуса/метрик сервиса"""
+    http_host: str = "127.0.0.1"
+    http_port: Optional[int] = None   # если задан, поднимается HTTP /healthz и /metrics
+    file_path: Optional[str] = None   # если задан, статус периодически пишется в этот JSON-файл
+    interval_seconds: float = 15.0    # период обновления файла статуса
+
+
+@dataclass
 class Config:
     """полная конфигурация сервиса"""
     etcd: EtcdConfig
@@ -75,6 +84,7 @@ class Config:
     reload: ReloadConfig = field(default_factory=ReloadConfig)
     state: StateConfig = field(default_factory=StateConfig)
     log: LogConfig = field(default_factory=LogConfig)
+    status: StatusConfig = field(default_factory=StatusConfig)
 
 
 def _normalize_prefix(prefix: str) -> str:
@@ -193,4 +203,15 @@ def _build_config(raw: dict) -> Config:
         raise ConfigError("секция 'log' должна быть объектом")
     log = LogConfig(level=str(log_raw.get("level", "INFO")).upper())
 
-    return Config(etcd=etcd, mappings=mappings, reload=reload, state=state, log=log)
+    status_raw = raw.get("status") or {}
+    if not isinstance(status_raw, dict):
+        raise ConfigError("секция 'status' должна быть объектом")
+    http_port = status_raw.get("http_port")
+    status = StatusConfig(
+        http_host=str(status_raw.get("http_host", "127.0.0.1")),
+        http_port=int(http_port) if http_port is not None else None,
+        file_path=status_raw.get("file_path"),
+        interval_seconds=float(status_raw.get("interval_seconds", 15.0)),
+    )
+
+    return Config(etcd=etcd, mappings=mappings, reload=reload, state=state, log=log, status=status)
