@@ -83,3 +83,23 @@ def test_reconcile_state_persists_revision(etcd_endpoints, make_config, tmp_path
         reloaded = StateStore(cfg.state.path).load()
         assert reloaded.revision > 0
         assert any("a.conf" in p for p in reloaded.files)
+
+
+def test_reconcile_no_reload_when_file_already_absent(etcd_endpoints, make_config, tmp_path):
+    """A1: ключ исчез И файла на диске уже нет -> запись чистится, но reload не нужен"""
+    endpoints, fake = etcd_endpoints
+    cfg = make_config(endpoints, _mappings(tmp_path))
+    with EtcdClient(cfg.etcd) as client:
+        _put(client, fake, "/app/nginx/conf/a.conf", b"A")
+        syncer = Syncer(cfg, client, StateStore(cfg.state.path))
+        syncer.reconcile()
+
+        # ключ удаляем из etcd И вручную удаляем файл с диска (имитируем,
+        # что его уже нет, например, кто-то почистил каталог)
+        _del(client, fake, "/app/nginx/conf/a.conf")
+        (tmp_path / "conf" / "a.conf").unlink()
+
+        # запись из состояния должна уйти, но изменений на диске нет -> reload не нужен
+        assert syncer.reconcile() is False
+        reloaded = StateStore(cfg.state.path).load()
+        assert not any("a.conf" in p for p in reloaded.files)

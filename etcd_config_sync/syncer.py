@@ -66,9 +66,12 @@ class Syncer:
         # 2. удаляем файлы, чьих ключей больше нет в etcd
         for path in list(self.state.files.keys()):
             if path not in desired:
+                # changed (и, как следствие, reload) взводим ТОЛЬКО если файл реально
+                # был на диске и мы его удалили, если файла уже не было (остался лишь
+                # хвост в состоянии), просто выкидываем запись, без лишнего reload
                 if fileio.remove_file(path):
                     log.info("удален файл (ключ исчез из etcd): %s", path)
-                changed = True
+                    changed = True
 
         # 3. записываем новые/измененные файлы
         for path, (content, key, mod_rev) in desired.items():
