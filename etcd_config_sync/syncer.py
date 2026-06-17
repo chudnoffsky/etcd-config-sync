@@ -109,9 +109,14 @@ class Syncer:
 
         # продвигаем revision даже если событий не было (heartbeat от etcd) -
         # это удешевляет возможный последующий ресинк
-        if header_revision > self.state.revision:
+        revision_advanced = header_revision > self.state.revision
+        if revision_advanced:
             self.state.revision = header_revision
-        self._store.save(self.state)
+
+        # на диск пишем ТОЛЬКО при реальных изменениях (файлы поменялись или
+        # продвинулся revision), иначе пустые heartbeat'ы дергали бы fsync впустую
+        if changed or revision_advanced:
+            self._store.save(self.state)
         return changed
 
     def _apply_put(self, key: str, content: bytes, mod_rev: int) -> bool:
