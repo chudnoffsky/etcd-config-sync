@@ -65,9 +65,23 @@ class WatchManager:
         """бесконечно слушает один префикс, переживая обрывы соединения"""
         backoff = 1.0
         while not self._stop.is_set():
-            # слушаем, начиная со следующего после уже обработанного revision
-            start_rev = self._syncer.state.revision + 1
             try:
+                # защита от revision из будущего: если сохраненное состояние новее,
+                # чем текущий кластер (например, кластер восстановили из старого бэкапа
+                # или файл состояния остался от другого кластера), подписка со start_rev
+                # в будущем повисла бы навсегда, поэтому сверяемся с кластером и при
+                # рассогласовании делаем полный ресинк, который перечитает актуальный
+                # снимок и сбросит revision
+                current = self._client.get_status_revision()
+                if self._syncer.state.revision > current:
+                    log.warning(
+                        "сохраненный revision (%d) больше текущего в кластере (%d) - полный ресинк",
+                        self._syncer.state.revision, current,
+                    )
+                    self._resync()
+
+                # слушаем, начиная со следующего после уже обработанного revision
+                start_rev = self._syncer.state.revision + 1
                 log.info("watch запущен: префикс=%s, start_revision=%d", prefix, start_rev)
                 for batch in self._client.watch_prefix(prefix.encode("utf-8"), start_rev):
                     if self._stop.is_set():

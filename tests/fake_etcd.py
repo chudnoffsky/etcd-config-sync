@@ -104,6 +104,9 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:  # noqa: N802 (имя задано BaseHTTPRequestHandler)
         if self.path == "/v3/maintenance/status":
+            # важно вычитать тело даже здесь: иначе на keep-alive соединении
+            # остаток тела собьет разбор следующего запроса (приведет к 501)
+            self._read_body()
             self._send_json({"header": {"revision": str(self.store.revision)}})
         elif self.path == "/v3/kv/range":
             self._handle_range()
