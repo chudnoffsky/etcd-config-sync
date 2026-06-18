@@ -222,3 +222,7 @@ systemd/               unit-файл для запуска как сервиса
 docker-compose.yml     3 нодовый кластер etcd для интеграционных тестов
 config.example.yaml    пример конфигурации
 ```
+
+## Лицензия
+
+MIT, подробности в файле [LICENSE](LICENSE).
