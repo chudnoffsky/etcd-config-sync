@@ -13,6 +13,7 @@ reconcile всегда сбрасывает revision к актуальному �
 from __future__ import annotations
 
 import logging
+import random
 import threading
 import time
 from typing import List
@@ -117,8 +118,17 @@ class WatchManager:
 
             # перед повторной подпиской, полная сверка, чтобы не потерять изменения
             self._resync()
-            self._sleep_backoff(backoff)
+            self._sleep_backoff(self._jittered(backoff))
             backoff = min(backoff * 2, self._max_backoff)
+
+    def _jittered(self, backoff: float) -> float:
+        """возвращает задержку с случайным разбросом (jitter), не превышая max_backoff.
+
+        без jitter все серверы парка после общего обрыва сети пошли бы на
+        переподключение одновременно и создали бы пик нагрузки на кластер.
+        добавляем случайный множитель от 0.5 до 1.5, чтобы серверы не пошли на переподключение все одновременно
+        """
+        return min(backoff * (0.5 + random.random()), self._max_backoff)
 
     def _resync(self) -> None:
         """безопасная полная сверка под общим локом + reload при изменениях"""
