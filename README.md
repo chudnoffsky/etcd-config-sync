@@ -72,18 +72,32 @@ mappings:                    # правила: префикс etcd -> дирек
     target_dir: /etc/nginx/conf.d/
 
 reload:
-  command: "nginx -s reload" # команда при изменениях (необязательно)
-  debounce_seconds: 2        # сколько секунд ждать после последнего изменения перед запуском команды
+  command: "nginx -s reload"   # команда при изменениях (необязательно)
+  debounce_seconds: 2          # сколько секунд ждать после последнего изменения перед запуском команды
+  validate_command: "nginx -t" # проверка ПЕРЕД reload; при ошибке reload пропускается (необязательно)
+  retries: 2                   # повторов reload при ошибке
+  retry_backoff_seconds: 2     # базовая пауза между повторами
 
 state:
   path: /var/lib/etcd-config-sync/state.json   # файл состояния синхронизации
+  # lock_path: ...             # lock-файл единственного экземпляра (по умолчанию path + ".lock")
 
 log:
   level: INFO
+
+# Необязательно: экспорт статуса/метрик
+# status:
+#   http_port: 9777            # HTTP /healthz и /metrics
+#   file_path: /var/lib/etcd-config-sync/status.json
 ```
 
 Ключ `/app/nginx/ssl/server.crt` при правиле `/app/nginx/ssl/* → /etc/nginx/ssl/`
 сохраняется в файл `/etc/nginx/ssl/server.crt`. Значение ключа = содержимое файла.
+
+Дополнительно сервис умеет: проверять конфиг перед reload и повторять reload при
+ошибке (`reload.validate_command`/`retries`), не запускаться вторым экземпляром на
+те же директории (файловая блокировка), и отдавать статус по HTTP (`/healthz`,
+`/metrics`) или в файл (секция `status`).
 
 ---
 
@@ -155,26 +169,41 @@ journalctl -u etcd-config-sync -f
 
 ## Тестирование
 
+### Стратегия
+
+Тесты устроены в два уровня - это осознанный выбор, а не замена настоящему etcd:
+
+1. **Быстрые/герметичные тесты на тест дабле.** В `tests/fake_etcd.py` лежит
+   in-process тест дабл, реализующий ровно те ручки v3 HTTP gateway, которые
+   использует клиент (`range` с постраничностью, `put`, `deleterange`, стримовый
+   `watch`, `auth`, `status`). Он поднимается прямо в процессе теста, поэтому весь
+   набор гоняется за секунды, где угодно и в CI, без Docker и без кластера. Так
+   проверяется вся логика сервиса (reconcile, watch, удаление, failover, аутентификация).
+
+2. **Полная проверка на реальном кластере.** Интеграционные тесты и бенчмарк
+   прогоняются против **реального 3 нодового кластера etcd** из `docker-compose.yml`.
+   Это основной путь валидации перед использованием.
+
 ```bash
 pip install -r requirements-dev.txt
 
-pytest                       # все тесты (на встроенном тест дабле)
+pytest                       # все тесты на тест дабле (быстро)
 pytest -m "not benchmark"    # без бенчмарка
-pytest -m benchmark -s       # только бенчмарк, с выводом отчета
+pytest -m benchmark -s       # бенчмарк с отчетом
 ```
-
-Тесты по умолчанию работают на **встроенном тест дабле** (in-process), поэтому
-запускаются где угодно, в том числе в CI, без поднятия кластера.
 
 ### Прогон против настоящего кластера etcd
 
 ```bash
-docker compose up -d         # поднимет 3 нодовый кластер etcd
+docker compose up -d         # 3 нодовый кластер etcd
 export ETCD_ENDPOINTS=http://127.0.0.1:2379,http://127.0.0.1:22379,http://127.0.0.1:32379
-pytest -m integration
+pytest -m integration        # те же интеграционные тесты, но на живом кластере
 BENCH_KEYS=5000 pytest -m benchmark -s
 docker compose down
 ```
+
+Те же интеграционные тесты автоматически переключаются на реальный кластер, если
+задана переменная `ETCD_ENDPOINTS`, отдельный код для реального режима не нужен.
 
 ### Бенчмарк
 
@@ -188,7 +217,7 @@ docker compose down
 
 ```
 etcd_config_sync/      исходный код сервиса
-tests/                 тесты + встроенный тест дабл
+tests/                 тесты + tests/fake_etcd.py (in-process тест дабл etcd)
 systemd/               unit-файл для запуска как сервиса
 docker-compose.yml     3 нодовый кластер etcd для интеграционных тестов
 config.example.yaml    пример конфигурации
